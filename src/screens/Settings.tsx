@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Download, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { saveUser, useApp, useSettings } from '../app'
 import { updateRow } from '../db/db'
 import { expensesCsv, transfersCsv } from '../lib/csv'
@@ -7,7 +7,7 @@ import { isValidDate } from '../lib/dates'
 import { saveFile } from '../lib/download'
 import { formatMoney, parseRate, rateToText } from '../lib/money'
 import { forgetSession } from '../sync/supabase'
-import { Button, Card, Empty, Field, MoneyField, PageTitle, SavedField, Sheet } from '../ui/kit'
+import { Button, Card, Empty, Field, MoneyField, PageTitle, SavedField, Sheet, useSave } from '../ui/kit'
 import { ItemSheet, type ListKind, type ListRow } from '../ui/sheets'
 import { SyncPill } from '../ui/SyncPill'
 
@@ -28,7 +28,7 @@ function Main() {
   const [signingOut, setSigningOut] = useState(false)
   const failed = outbox.filter((o) => o.error)
   const active = (l: { archived: boolean }[]) => l.filter((x) => !x.archived).length
-  const set = (patch: Partial<typeof s>) => void updateRow(db, 'settings', s.id, patch)
+  const set = (patch: Partial<typeof s>) => updateRow(db, 'settings', s.id, patch)
   const counts: Record<string, number> = { cards: active(methods), categories: active(categories), trips: active(trips) }
   const exportExpenses = () => void saveFile(`obol-expenses-${today}.csv`, expensesCsv(expenses, { categories, methods, trips }))
   const exportTransfers = () => void saveFile(`obol-transfers-${today}.csv`, transfersCsv(transfers, { methods }))
@@ -62,10 +62,7 @@ function Main() {
         </Card>
         <Card className="space-y-4">
           <h2 className="text-lg font-bold">Semester</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Starts" type="date" value={s.semester_start} max={s.semester_end} onChange={(e) => { const d = e.target.value; if (isValidDate(d) && d <= s.semester_end) set({ semester_start: d }) }} />
-            <Field label="Ends" type="date" value={s.semester_end} min={s.semester_start} onChange={(e) => { const d = e.target.value; if (isValidDate(d) && d >= s.semester_start) set({ semester_end: d }) }} />
-          </div>
+          <SemesterDates start={s.semester_start} end={s.semester_end} onSave={(semester_start, semester_end) => set({ semester_start, semester_end })} />
         </Card>
         <Card className="space-y-3">
           <h2 className="text-lg font-bold">Export</h2>
@@ -94,6 +91,30 @@ function Main() {
   )
 }
 
+/** Holds what you typed until both dates make sense together, then saves them as a pair. */
+function SemesterDates({ start, end, onSave }: { start: string; end: string; onSave: (start: string, end: string) => Promise<unknown> }) {
+  const run = useSave()
+  const [from, setFrom] = useState(start)
+  const [to, setTo] = useState(end)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { setFrom(start); setTo(end); setError(null) }, [start, end])
+  function commit() {
+    if (!isValidDate(from) || !isValidDate(to)) return setError('Enter both dates.')
+    if (from > to) return setError('Not saved: the start is after the end. Change the other date too.')
+    setError(null)
+    if (from !== start || to !== end) void run(() => onSave(from, to)).then((ok) => { if (!ok) { setFrom(start); setTo(end) } })
+  }
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Starts" type="date" value={from} aria-invalid={Boolean(error)} onChange={(e) => setFrom(e.target.value)} onBlur={commit} />
+        <Field label="Ends" type="date" value={to} aria-invalid={Boolean(error)} onChange={(e) => setTo(e.target.value)} onBlur={commit} />
+      </div>
+      {error && <p role="alert" className="mt-2 text-sm text-accent-ink">{error}</p>}
+    </div>
+  )
+}
+
 function SignOutSheet({ onClose, onExport }: { onClose: () => void; onExport: () => void }) {
   const { outbox, sync, db } = useApp()
   const n = outbox.length
@@ -103,7 +124,7 @@ function SignOutSheet({ onClose, onExport }: { onClose: () => void; onExport: ()
     // Re-check at the last moment: the local copy is erased only when the server has everything.
     const clean = (await db.outbox.count()) === 0
     saveUser(null)
-    if (clean) await db.delete()
+    if (clean) await db.delete().catch(() => undefined)
     window.location.hash = '/'
     window.location.reload()
   }

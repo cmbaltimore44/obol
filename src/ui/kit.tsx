@@ -89,11 +89,34 @@ export function Field({ label, hint, error, className, ...p }: InputHTMLAttribut
   )
 }
 
+export const SAVE_FAILED = "Couldn't save on this device. Try again."
+
+/** Runs one local save at a time, so a double tap can't save twice, and never fails silently. */
+export function useSave() {
+  const busy = useRef(false)
+  const toast = useToast()
+  return useCallback(async (save: () => Promise<unknown>, onError?: (message: string) => void): Promise<boolean> => {
+    if (busy.current) return false
+    busy.current = true
+    try {
+      await save()
+      return true
+    } catch {
+      if (onError) onError(SAVE_FAILED)
+      else toast({ text: SAVE_FAILED })
+      return false
+    } finally {
+      busy.current = false
+    }
+  }, [toast])
+}
+
 /** Text field that saves on blur when valid, and says so when not. */
 export function SavedField({ value, parse, format, onSave, invalid, ...p }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
   label: string; hint?: string; value: number; parse: (s: string) => number | null
-  format: (n: number) => string; onSave: (n: number) => void; invalid: string
+  format: (n: number) => string; onSave: (n: number) => Promise<unknown>; invalid: string
 }) {
+  const run = useSave()
   const [text, setText] = useState(format(value))
   const [error, setError] = useState<string | null>(null)
   useEffect(() => { setText(format(value)); setError(null) }, [value]) // eslint-disable-line
@@ -106,12 +129,12 @@ export function SavedField({ value, parse, format, onSave, invalid, ...p }: Omit
         if (n === null) return setError(invalid)
         setError(null)
         setText(format(n))
-        if (n !== value) onSave(n)
+        if (n !== value) void run(() => onSave(n)).then((ok) => { if (!ok) setText(format(value)) })
       }}
     />
   )
 }
-export const MoneyField = (p: { label: string; hint?: string; value: number; onSave: (n: number) => void }) => (
+export const MoneyField = (p: { label: string; hint?: string; value: number; onSave: (n: number) => Promise<unknown> }) => (
   <SavedField {...p} parse={parseAmount} format={toDecimal} invalid="Enter an amount like 150 or 150.00" />
 )
 
@@ -147,10 +170,17 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     const d = ref.current
     if (d && !d.open) d.showModal()
   }, [])
+  // The dialog's own padding also reports the dialog as the target, so check where the tap landed.
+  const pressedOutside = useRef(false)
+  const outside = (e: { clientX: number; clientY: number }) => {
+    const r = ref.current!.getBoundingClientRect()
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+  }
   return (
     <dialog
       ref={ref} className="sheet" aria-label={title} onClose={onClose}
-      onClick={(e) => e.target === ref.current && ref.current.close()}
+      onPointerDown={(e) => { pressedOutside.current = e.target === ref.current && outside(e) }}
+      onClick={(e) => { if (e.target === ref.current && pressedOutside.current && outside(e)) ref.current.close() }}
     >
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-xl font-bold tracking-tight">{title}</h2>
@@ -182,7 +212,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div className="pointer-events-auto flex min-h-12 items-center gap-3 rounded-full bg-ink px-5 text-[15px] font-medium text-white shadow-lg">
             {msg.text}
             {msg.action && (
-              <button type="button" className="min-h-11 px-2 font-bold text-[#ff8a63]" onClick={() => { msg.action!.run(); setMsg(null) }}>
+              <button type="button" className="min-h-11 px-2 font-bold text-[#ff8a63]" onClick={() => { setMsg(null); msg.action!.run() }}>
                 {msg.action.label}
               </button>
             )}

@@ -15,7 +15,10 @@ import { Setup } from './screens/Setup'
 import { Button, cx, ToastProvider } from './ui/kit'
 import { SyncPill } from './ui/SyncPill'
 
-const Charts = lazy(() => import('./screens/Charts'))
+const loadCharts = () => import('./screens/Charts')
+const Charts = lazy(loadCharts)
+// Fetch it now, so Charts opens even if the connection drops before the offline copy is ready.
+setTimeout(() => void loadCharts().catch(() => undefined), 0)
 
 function Nav({ at }: { at: string }) {
   const link = (path: string, label: string, Icon: typeof House) => (
@@ -40,12 +43,13 @@ function Nav({ at }: { at: string }) {
 }
 
 function Screens() {
-  const { settings } = useApp()
+  const { settings, lastSync } = useApp()
   const [page = '', a, b] = useRoute()
   // Braces matter: newer browsers return a promise here, which React would try to call as cleanup.
   useEffect(() => { window.scrollTo(0, 0) }, [page, a])
 
-  if (!settings)
+  // Settings arrive first. Wait for one full sync, or categories and Cash could be missing.
+  if (!settings || !lastSync)
     return (
       <main className="grid min-h-dvh place-content-center justify-items-center gap-4 px-6 text-center">
         <p className="text-lg font-semibold">Getting your account ready</p>
@@ -66,10 +70,36 @@ function Screens() {
   )
 }
 
-/** Waits for a tap, so an update can't interrupt an entry. */
+/** Is anything half-typed that a reload would lose? */
+const midEntry = () =>
+  /^#\/(add|edit)/.test(window.location.hash) ||
+  document.querySelector('dialog[open]') !== null ||
+  /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '')
+
+/** Waits for a tap, so an update can't interrupt an entry, including one in another tab. */
 function UpdatePrompt() {
-  const { needRefresh: [ready, setReady], updateServiceWorker } = useRegisterSW()
+  const [reload, setReload] = useState(false)
+  const { needRefresh: [ready, setReady], updateServiceWorker } = useRegisterSW({ onNeedReload: () => setReload(true) })
   const [page] = useRoute()
+  useEffect(() => {
+    // The library misses updates in the session that first installed the app, so watch directly.
+    const sw = navigator.serviceWorker
+    if (!sw) return
+    let hadWorker = Boolean(sw.controller)
+    const changed = () => {
+      if (hadWorker) setReload(true)
+      hadWorker = true
+    }
+    sw.addEventListener('controllerchange', changed)
+    return () => sw.removeEventListener('controllerchange', changed)
+  }, [])
+  useEffect(() => {
+    if (!reload) return
+    const attempt = () => { if (!midEntry()) window.location.reload() }
+    attempt()
+    const t = setInterval(attempt, 500)
+    return () => clearInterval(t)
+  }, [reload])
   if (!ready || page === 'add' || page === 'edit') return null
   return (
     <div role="status" className="fixed inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-card bg-card p-3 pl-5 shadow-lg">

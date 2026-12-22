@@ -4,7 +4,7 @@ import { createRow, updateRow } from '../db/db'
 import type { Category, PaymentMethod, Trip } from '../db/types'
 import { cashOnHand, currentRate } from '../lib/calc'
 import { CURRENCIES, formatMoney, parseAmount, SYMBOL, toDecimal, toUsdCents, type Currency } from '../lib/money'
-import { Button, Field, Segmented, Sheet, useToast } from './kit'
+import { Button, Field, Segmented, Sheet, useSave, useToast } from './kit'
 
 export type ListKind = 'categories' | 'payment_methods' | 'trips'
 export type ListRow = Category | PaymentMethod | Trip
@@ -23,6 +23,7 @@ export function ItemSheet({ kind, row, onClose, onCreated }: {
   const [everyday, setEveryday] = useState(row && 'is_everyday' in row ? row.is_everyday : true)
   const [budget, setBudget] = useState(row && 'budget_cents' in row && row.budget_cents !== null ? toDecimal(row.budget_cents) : '')
   const [error, setError] = useState<string | null>(null)
+  const run = useSave()
 
   async function save() {
     const clean = name.trim()
@@ -36,17 +37,21 @@ export function ItemSheet({ kind, row, onClose, onCreated }: {
       kind === 'categories' ? { name: clean, is_everyday: everyday }
       : kind === 'trips' ? { name: clean, budget_cents }
       : { name: clean, kind: isCash ? ('cash' as const) : type }
-    if (row) await updateRow(db, kind, row.id, fields)
-    else {
-      const sort = Math.max(0, ...list.filter((x) => !('kind' in x && x.kind === 'cash')).map((x) => x.sort)) + 1
-      const id = await createRow(db, kind, { ...fields, sort, archived: false } as never)
-      onCreated?.(id)
-    }
-    onClose()
+    await run(async () => {
+      if (row) await updateRow(db, kind, row.id, fields)
+      else {
+        const sort = Math.max(0, ...list.filter((x) => !('kind' in x && x.kind === 'cash')).map((x) => x.sort)) + 1
+        const id = await createRow(db, kind, { ...fields, sort, archived: false } as never)
+        onCreated?.(id)
+      }
+      onClose()
+    }, setError)
   }
   async function toggleArchive() {
-    await updateRow(db, kind, row!.id, { archived: !row!.archived })
-    onClose()
+    await run(async () => {
+      await updateRow(db, kind, row!.id, { archived: !row!.archived })
+      onClose()
+    }, setError)
   }
 
   return (
@@ -92,6 +97,7 @@ export function CashCountSheet({ onClose }: { onClose: () => void }) {
   const [currency, setCurrency] = useState<Currency>('GBP')
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const run = useSave()
   const expected = cashOnHand(expenses, transfers, methods)[currency]
 
   async function save() {
@@ -99,15 +105,17 @@ export function CashCountSheet({ onClose }: { onClose: () => void }) {
     if (counted === null) return setError('Enter an amount like 45.20')
     const diff = counted - expected
     const cash = methods.find((m) => m.kind === 'cash')
-    if (diff && cash) {
-      const rate_micros = currentRate(currency, settings)
-      await createRow(db, 'transfers', {
-        moved_on: today, amount_minor: diff, currency, rate_micros, usd_cents: toUsdCents(diff, rate_micros),
-        from_method_id: null, to_method_id: cash.id, note: '',
-      })
-    }
-    toast({ text: `Cash set to ${formatMoney(counted, currency)}` })
-    onClose()
+    await run(async () => {
+      if (diff && cash) {
+        const rate_micros = currentRate(currency, settings)
+        await createRow(db, 'transfers', {
+          moved_on: today, amount_minor: diff, currency, rate_micros, usd_cents: toUsdCents(diff, rate_micros),
+          from_method_id: null, to_method_id: cash.id, note: '',
+        })
+      }
+      toast({ text: `Cash set to ${formatMoney(counted, currency)}` })
+      onClose()
+    }, setError)
   }
   return (
     <Sheet title="Set cash count" onClose={onClose}>

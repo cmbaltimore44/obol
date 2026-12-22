@@ -1,5 +1,5 @@
 import { Delete, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApp, useSettings } from '../app'
 import { createRow, deleteRow, restoreRow, updateRow } from '../db/db'
 import type { Expense, Transfer } from '../db/types'
@@ -7,7 +7,7 @@ import { resolveUsd } from '../lib/calc'
 import { dayLabel, isValidDate } from '../lib/dates'
 import { CURRENCIES, formatMoney, parseAmount, rateToText, SYMBOL, toDecimal, type Currency } from '../lib/money'
 import { go, replace } from '../lib/router'
-import { Button, Chip, cx, Field, Segmented, useToast } from '../ui/kit'
+import { Button, Chip, cx, Field, SAVE_FAILED, Segmented, useToast } from '../ui/kit'
 import { ItemSheet, type ListKind } from '../ui/sheets'
 
 type Mode = 'expense' | 'refund' | 'atm'
@@ -39,13 +39,17 @@ export function EntryForm({ mode: initialMode, expense, transfer }: { mode: Mode
   }
   const [method, setMethod] = useState(expense?.payment_method_id ?? transfer?.from_method_id ?? pick(initialMode === 'atm'))
   const [trip, setTrip] = useState(expense?.trip_id ?? '')
-  const [date, setDate] = useState(expense?.spent_on ?? transfer?.moved_on ?? today)
+  // Follows the calendar until you pick a date, so a form left open past midnight isn't a day behind.
+  const [picked, setDate] = useState(expense?.spent_on ?? transfer?.moved_on ?? null)
+  const date = picked ?? today
   const [note, setNote] = useState(old?.note ?? '')
   const wasOverridden = expense?.usd_overridden
   const [statement, setStatement] = useState(wasOverridden ? toDecimal(Math.abs(expense!.usd_cents)) : '')
   const [typing, setTyping] = useState(false)
   const [adding, setAdding] = useState<ListKind | null>(null)
   const [saving, setSaving] = useState(false)
+  /** Set at once, unlike state, so a second tap can't slip in. Stays set after success, while the screen closes. */
+  const busy = useRef(false)
 
   const atm = mode === 'atm'
   const amount = parseAmount(text) ?? 0
@@ -86,7 +90,8 @@ export function EntryForm({ mode: initialMode, expense, transfer }: { mode: Mode
   }
 
   async function save() {
-    if (missing || saving) return
+    if (missing || busy.current) return
+    busy.current = true
     setSaving(true)
     try {
       const money = { amount_minor: signed, currency, note: note.trim() }
@@ -100,19 +105,34 @@ export function EntryForm({ mode: initialMode, expense, transfer }: { mode: Mode
         if (expense) await updateRow(db, 'expenses', expense.id, fields)
         else await createRow(db, 'expenses', fields)
       }
-      if (!old) localStorage.setItem(atm ? LAST.atm : LAST.expense, method)
+      if (!old) {
+        try {
+          localStorage.setItem(atm ? LAST.atm : LAST.expense, method)
+        } catch {
+          // Only a convenience. The entry itself is already saved.
+        }
+      }
       toast({ text: `${atm ? 'Withdrawal' : mode === 'refund' ? 'Refund' : 'Expense'} saved: ${formatMoney(amount, currency)}` })
       leave()
     } catch {
+      busy.current = false
       setSaving(false)
-      toast({ text: "Couldn't save on this device. Try again." })
+      toast({ text: SAVE_FAILED })
     }
   }
   async function remove() {
+    if (busy.current) return
+    busy.current = true
     const table = expense ? 'expenses' : 'transfers'
-    await deleteRow(db, table, old!.id)
-    toast({ text: 'Deleted', action: { label: 'Undo', run: () => void restoreRow(db, table, old!.id) } })
-    leave()
+    const failed = () => toast({ text: SAVE_FAILED })
+    try {
+      await deleteRow(db, table, old!.id)
+      toast({ text: 'Deleted', action: { label: 'Undo', run: () => void restoreRow(db, table, old!.id).catch(failed) } })
+      leave()
+    } catch {
+      busy.current = false
+      failed()
+    }
   }
 
   if (transfer && !transfer.from_method_id)
