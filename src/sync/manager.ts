@@ -75,14 +75,21 @@ export class SyncManager {
   }
 
   private async loop() {
+    let finished: boolean
     do {
       this.again = false
-      await this.run()
-    } while (this.again && this.state.status === 'idle')
+      finished = await this.run()
+      // Go again for changes made meanwhile, even if some other change was rejected.
+      // Runs that couldn't finish have their own retry timer.
+    } while (this.again && finished)
   }
 
-  private async run() {
-    if (!navigator.onLine) return this.set('offline')
+  /** True if the whole push and pull completed, whether or not every change was accepted. */
+  private async run(): Promise<boolean> {
+    if (!navigator.onLine) {
+      this.set('offline')
+      return false
+    }
     this.set('syncing')
     try {
       const { data, error } = await timeout(supabase.auth.getSession(), 15_000)
@@ -101,12 +108,17 @@ export class SyncManager {
       const { rejected } = navigator.locks ? await navigator.locks.request('obol-sync', work) : await work()
       this.failures = 0
       this.set(rejected ? 'error' : 'idle', rejected ? `${rejected} change${rejected > 1 ? 's' : ''} not accepted` : null)
+      return true
     } catch (e) {
-      if (e instanceof SignInNeeded) return this.set('signin', 'Sign in again to sync. Nothing on this device is lost.')
+      if (e instanceof SignInNeeded) {
+        this.set('signin', 'Sign in again to sync. Nothing on this device is lost.')
+        return false
+      }
       const text = e instanceof Error ? e.message : String(e)
       const network = /fetch|network|timed? ?out|abort|load failed|connection/i.test(text)
       this.set(network ? 'offline' : 'error', network ? null : text)
       this.schedule(Math.min(15_000 * 2 ** this.failures++, 300_000))
+      return false
     }
   }
 }
