@@ -4,7 +4,7 @@ const env = { VITE_SUPABASE_URL: 'http://localhost:54399', VITE_SUPABASE_PUBLISH
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,
-  workers: 5,
+  workers: 6,
   timeout: 40_000,
   expect: { timeout: 7_000 },
   use: {

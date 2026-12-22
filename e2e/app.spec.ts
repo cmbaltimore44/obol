@@ -1,41 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-
-const API = 'http://localhost:54399'
-const rows = async (email: string) => (await fetch(`${API}/rows?email=${email}`)).json() as Promise<{ note: string; amount_minor: number; deleted_at: string | null }[]>
-const revoke = (email: string) => fetch(`${API}/revoke`, { method: 'POST', body: JSON.stringify({ email }) })
-const noOverflow = async (page: Page) =>
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'page scrolls sideways').toBeLessThanOrEqual(0)
-
-async function signIn(page: Page, email: string) {
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill('correct-horse')
-  await page.getByRole('button', { name: 'Sign in' }).click()
-}
-async function start(page: Page, email: string) {
-  await page.goto('/')
-  await signIn(page, email)
-  await expect(page.getByRole('heading', { name: 'Set up Obol' })).toBeVisible()
-  await expect(page.getByLabel('Total budget (USD)')).toHaveValue('5000.00')
-  await page.getByRole('button', { name: 'Add a card' }).click()
-  await page.getByLabel('Nickname').fill('Blue debit')
-  await page.getByRole('button', { name: 'Debit', exact: true }).click()
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await page.getByRole('button', { name: 'Start tracking' }).click()
-  await expect(page.getByRole('button', { name: /^Synced/ })).toBeVisible()
-}
-async function add(page: Page, digits: string, category: string, note?: string) {
-  await page.getByRole('link', { name: 'Add', exact: true }).click()
-  await expect(page.getByText(/saved: /)).toHaveCount(0, { timeout: 1000 })
-  for (const d of digits) await page.getByRole('button', { name: d === '.' ? 'Decimal point' : d, exact: true }).click()
-  await page.getByRole('button', { name: category, exact: true }).click()
-  if (note) {
-    await page.getByLabel('Note').fill(note)
-    await page.getByLabel('Note').blur()
-  }
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Recent' })).toBeVisible()
-}
-const hero = (page: Page) => page.getByRole('region', { name: 'Everyday spending this week' })
+import { add, hero, noOverflow, revoke, rows, signIn, start } from './helpers'
 
 test('works fully offline, survives a reload, and syncs once on reconnect', async ({ page, context }) => {
   const email = 'offline@test.dev'
@@ -181,6 +145,7 @@ test('semester chart splits weeks on Monday and names over-budget weeks', async 
   await start(page, 'semester@test.dev')
   await page.goto('/#/settings')
   await page.getByLabel('Starts').fill('2026-11-02')
+  await page.getByLabel('Starts').blur()
   // Nov 8 is a Sunday, Nov 9 a Monday.
   for (const [date, amount] of [['2026-11-04', '140'], ['2026-11-08', '20'], ['2026-11-09', '60'], ['2026-11-18', '95']]) await addOn(page, date, amount)
   await page.goto('/#/charts')
