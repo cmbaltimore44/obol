@@ -10,6 +10,14 @@ describe('money', () => {
     expect(parseAmount('19.99')).toBe(1999)
     for (const bad of ['', '.', 'abc', '1.234', '-5', '1e3', '99999999']) expect(parseAmount(bad)).toBeNull()
   })
+  it('reads a decimal comma as a decimal point, never as nothing', () => {
+    expect(parseAmount('13,55')).toBe(1355)
+    expect(parseAmount('13,5')).toBe(1350)
+    expect(parseAmount('1,234')).toBe(123400)
+    expect(parseAmount('12,345.6')).toBe(1234560)
+    for (const bad of ['1,2345', '12,34,56', '1.234,56', ',', '1,23.4']) expect(parseAmount(bad)).toBeNull()
+    expect(parseRate('1,34')).toBe(1_340_000)
+  })
   it('converts with integer math, rounding half away from zero', () => {
     expect(toUsdCents(1000, 1_340_000)).toBe(1340)
     expect(toUsdCents(1, 1_340_000)).toBe(1)
