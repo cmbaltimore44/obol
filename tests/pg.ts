@@ -36,7 +36,12 @@ export class PgRemote implements Remote {
   /** Apply the push on the server, then drop the reply. */
   loseReplies = 0
   onPush?: (changes: PushChange[]) => Promise<void>
-  constructor(private pg: PGlite, private uid: string) {}
+  private pg: PGlite
+  private uid: string
+  constructor(pg: PGlite, uid: string) {
+    this.pg = pg
+    this.uid = uid
+  }
 
   async push(changes: PushChange[]) {
     if (this.offline) throw new TypeError('Failed to fetch')
