@@ -1,0 +1,12 @@
+node_modules
+dist
+dev-dist
+.env
+.env.*
+!.env.example
+.vercel
+test-results
+playwright-report
+.DS_Store
+*.log
+.claude/settings.local.json
