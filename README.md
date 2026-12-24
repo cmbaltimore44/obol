@@ -2,6 +2,10 @@
 
 Offline-first spending tracker. React, TypeScript, Vite, Tailwind, Dexie, Supabase, Recharts. Installs to the Home Screen as a PWA.
 
+<p><img src="docs/screenshots/home.png" width="24%" alt="Home screen with weekly and total budgets"> <img src="docs/screenshots/add.png" width="24%" alt="Adding an expense"> <img src="docs/screenshots/activity.png" width="24%" alt="Activity list"> <img src="docs/screenshots/charts.png" width="24%" alt="Weekly spending chart"></p>
+
+Screenshots use made-up data.
+
 **First-time setup: [docs/SETUP.md](docs/SETUP.md)**
 
 ## Commands
